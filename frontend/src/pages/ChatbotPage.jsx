@@ -3,6 +3,7 @@ import api from '../services/api';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useAuth } from '../context/AuthContext';
+import TypingIndicator from '../components/TypingIndicator';
 
 const DOCTOR_SUGGESTIONS = [
   { label: 'Close a ticket', query: 'Help me close a ticket' },
@@ -18,6 +19,11 @@ const PATIENT_SUGGESTIONS = [
   { label: 'Find nearby facility', query: 'Find a nearby medical facility in ', autoSend: false },
 ];
 
+const dismissPendingApproval = (msg) =>
+  msg.requiresApproval || msg.requiresClosureApproval || msg.requiresReportApproval
+    ? { role: 'assistant', content: '_Action cancelled — you sent a new message instead._' }
+    : msg;
+
 const AIChatbotPage = () => {
   const { user } = useAuth();
   const threadStorageKey = `chatbot_thread_id:${user?.id}`;
@@ -26,6 +32,9 @@ const AIChatbotPage = () => {
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const isSendingRef = useRef(false);
+  const createThreadPromiseRef = useRef(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -49,11 +58,18 @@ const AIChatbotPage = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const createThread = async () => {
-    const res = await api.post('/chatbot/threads');
-    const threadId = res.data.thread_id;
-    setCurrentThreadId(threadId);
-    return threadId;
+
+  const createThread = () => {
+    if (!createThreadPromiseRef.current) {
+      createThreadPromiseRef.current = api.post('/chatbot/threads')
+        .then(res => {
+          const threadId = res.data.thread_id;
+          setCurrentThreadId(threadId);
+          return threadId;
+        })
+        .finally(() => { createThreadPromiseRef.current = null; });
+    }
+    return createThreadPromiseRef.current;
   };
 
   const loadThreads = async ({ restoreSession = false } = {}) => {
@@ -62,8 +78,7 @@ const AIChatbotPage = () => {
       const savedThreads = res.data.threads || [];
       setThreads(savedThreads);
 
-      // Only restore history when the page first loads. Refreshing the sidebar
-      // after a streamed reply must not clear and refetch the visible messages.
+
       if (restoreSession) {
         const storedThreadId = localStorage.getItem(threadStorageKey);
         const threadToOpen = savedThreads.includes(storedThreadId)
@@ -93,14 +108,10 @@ const AIChatbotPage = () => {
     }
   };
 
-  const startNewChat = async () => {
-    try {
-      await createThread();
-      setMessages([]);
-      loadThreads();
-    } catch (e) {
-      console.error('Failed to create chat session');
-    }
+
+  const startNewChat = () => {
+    setCurrentThreadId(null);
+    setMessages([]);
   };
 
   const handleDeleteThread = async (e, tid) => {
@@ -144,7 +155,6 @@ const AIChatbotPage = () => {
   };
 
   const handleApproveAction = async (idx, action, tid, selectedIds) => {
-    // Disable buttons to prevent double click
     setMessages(prev => {
       const copy = [...prev];
       copy[idx] = { ...copy[idx], approvalLoading: true };
@@ -283,8 +293,18 @@ const AIChatbotPage = () => {
   const handleSendMessage = async (e, overrideText) => {
     e?.preventDefault();
     const text = (overrideText ?? inputText).trim();
-    if (!text) return;
+    if (!text || isSendingRef.current) return;
+    isSendingRef.current = true;
+    setIsSending(true);
+    try {
+      await sendMessage(text);
+    } finally {
+      isSendingRef.current = false;
+      setIsSending(false);
+    }
+  };
 
+  const sendMessage = async (text) => {
     let tid = currentThreadId;
     if (!tid) {
       try {
@@ -295,16 +315,13 @@ const AIChatbotPage = () => {
       }
     }
 
-    setMessages(prev => [...prev, { role: 'user', content: text }]);
+    setMessages(prev => [...prev.map(dismissPendingApproval), { role: 'user', content: text }]);
     setInputText('');
 
     try {
       await sendQueryToThread(tid, text);
     } catch (err) {
       if (err?.status === 404) {
-        // The stored session no longer exists on the server (e.g. it expired
-        // or was deleted elsewhere). Silently start a fresh one and retry
-        // instead of surfacing a raw error to the user.
         try {
           const freshTid = await createThread();
           loadThreads();
@@ -424,9 +441,9 @@ const AIChatbotPage = () => {
   };
 
   return (
-    <div className="h-screen flex animate-in fade-in duration-700 overflow-hidden">
+    <div className="h-screen flex overflow-hidden">
       {/* Sidebar - Threads */}
-      <div className="w-80 flex flex-col bg-base-300/80 backdrop-blur-xl border-r border-white/5 overflow-hidden">
+      <div className="w-80 flex flex-col bg-black/85 border-r border-white/5 overflow-hidden">
         <header className="p-6 border-b border-white/5 flex items-center justify-between bg-white/5">
           <h2 className="text-xl font-bold text-white flex items-center gap-2 tracking-tight">
              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-5 h-5 text-primary">
@@ -436,7 +453,7 @@ const AIChatbotPage = () => {
           </h2>
           <button 
             onClick={startNewChat}
-            className="btn btn-primary btn-square btn-sm rounded-lg shadow-lg shadow-primary/20"
+            className="btn btn-primary btn-square btn-sm rounded-lg"
           >
              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-4 h-4">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
@@ -453,7 +470,7 @@ const AIChatbotPage = () => {
                 onClick={() => selectThread(tid)}
                 className={`w-full text-left p-4 rounded-xl transition-all border duration-300 group flex items-center justify-between ${
                   currentThreadId === tid 
-                    ? 'bg-primary text-white border-primary shadow-lg shadow-primary/20' 
+                  ? 'bg-primary text-white border-primary' 
                     : 'hover:bg-white/5 border-transparent text-gray-400'
                 }`}
               >
@@ -476,18 +493,18 @@ const AIChatbotPage = () => {
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col bg-base-100/50 backdrop-blur-xl shadow-2xl overflow-hidden relative">
+      <div className="flex-1 flex flex-col bg-black/40 overflow-hidden relative">
         <header className="p-6 border-b border-white/5 flex items-center justify-between bg-base-300/50">
           <div className="flex items-center space-x-4">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-primary to-indigo-600 flex items-center justify-center text-white shadow-xl shadow-primary/20">
+            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-primary to-indigo-600 flex items-center justify-center text-white">
                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-7 h-7">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 002.25-2.25V6.75a2.25 2.25 0 00-2.25-2.25H6.75A2.25 2.25 0 004.5 6.75v10.5a2.25 2.25 0 002.25 2.25zm.75-12h9v9h-9v-9z" />
                 </svg>
             </div>
             <div>
-              <h1 className="text-xl font-bold text-white tracking-tight leading-none uppercase">Health Assistant</h1>
+              <h1 className="text-2xl text-white leading-none">Health <span className="text-brand">Assistant</span></h1>
               <div className="flex items-center gap-1.5 mt-2">
-                <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                 <span className="text-[10px] text-gray-500 font-black uppercase tracking-widest">Medical Flow</span>
               </div>
             </div>
@@ -503,7 +520,7 @@ const AIChatbotPage = () => {
                       <path strokeLinecap="round" strokeLinejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z" />
                      </svg>
                 </div>
-              <h2 className="text-3xl font-bold text-white uppercase tracking-tighter">Virtual Assistant</h2>
+              <h2 className="text-5xl text-white">Virtual <span className="text-brand">Assistant</span></h2>
               <p className="text-gray-400 mt-2 max-w-sm text-sm font-medium">Describe your health concern. I'll assist with a preliminary assessment and system routing.</p>
             </div>
           ) : isLoadingHistory ? (
@@ -513,12 +530,12 @@ const AIChatbotPage = () => {
           ) : (
             <div className="space-y-6 max-w-4xl mx-auto">
               {messages.map((msg, idx) => (
-                <div key={idx} className={`chat ${msg.role === 'user' ? 'chat-end' : 'chat-start'} animate-in slide-in-from-bottom-2 duration-500`}>
+                <div key={idx} className={`chat ${msg.role === 'user' ? 'chat-end' : 'chat-start'}`}>
                     <div className="chat-header text-[10px] font-black uppercase tracking-tighter text-gray-500 mb-1">
                       {msg.role === 'user' ? 'Patient' : 'AI Assistant'}
                     </div>
                     {msg.requiresApproval ? (
-                      <div className="chat-bubble bg-base-200 border border-warning/20 rounded-2xl p-6 max-w-md shadow-xl">
+                      <div className="chat-bubble bg-base-200 border border-warning/20 rounded-2xl p-6 max-w-md">
                         <div className="flex items-center gap-3 text-warning mb-3">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-6 h-6">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -540,7 +557,7 @@ const AIChatbotPage = () => {
                           <button
                             disabled={msg.approvalLoading}
                             onClick={() => handleApproveAction(idx, 'approve', currentThreadId)}
-                            className="btn btn-primary btn-sm flex-1 font-bold rounded-xl uppercase tracking-wider shadow-lg shadow-primary/20"
+                            className="btn btn-primary btn-sm flex-1 font-bold rounded-xl uppercase tracking-wider"
                           >
                             {msg.approvalLoading ? <span className="loading loading-spinner loading-xs"></span> : 'Approve'}
                           </button>
@@ -554,7 +571,7 @@ const AIChatbotPage = () => {
                         </div>
                       </div>
                     ) : msg.requiresClosureApproval ? (
-                      <div className="chat-bubble bg-base-200 border border-warning/20 rounded-2xl p-6 max-w-lg shadow-xl">
+                      <div className="chat-bubble bg-base-200 border border-warning/20 rounded-2xl p-6 max-w-lg">
                         <div className="flex items-center gap-3 text-warning mb-3">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-6 h-6">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
@@ -584,7 +601,7 @@ const AIChatbotPage = () => {
                           <button
                             disabled={msg.approvalLoading || (msg.selectedClosureIds || []).length === 0}
                             onClick={() => handleApproveAction(idx, 'approve', currentThreadId, msg.selectedClosureIds || [])}
-                            className="btn btn-primary btn-sm flex-1 font-bold rounded-xl uppercase tracking-wider shadow-lg shadow-primary/20"
+                            className="btn btn-primary btn-sm flex-1 font-bold rounded-xl uppercase tracking-wider"
                           >
                             {msg.approvalLoading ? <span className="loading loading-spinner loading-xs"></span> : `Close Selected (${(msg.selectedClosureIds || []).length})`}
                           </button>
@@ -598,7 +615,7 @@ const AIChatbotPage = () => {
                         </div>
                       </div>
                     ) : msg.requiresReportApproval ? (
-                      <div className="chat-bubble bg-base-200 border border-warning/20 rounded-2xl p-6 max-w-lg shadow-xl">
+                      <div className="chat-bubble bg-base-200 border border-warning/20 rounded-2xl p-6 max-w-lg">
                         <div className="flex items-center gap-3 text-warning mb-3">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-6 h-6">
                             <path strokeLinecap="round" strokeLinejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z" />
@@ -628,7 +645,7 @@ const AIChatbotPage = () => {
                           <button
                             disabled={msg.approvalLoading || (msg.selectedReportIds || []).length === 0}
                             onClick={() => handleApproveAction(idx, 'approve', currentThreadId, msg.selectedReportIds || [])}
-                            className="btn btn-primary btn-sm flex-1 font-bold rounded-xl uppercase tracking-wider shadow-lg shadow-primary/20"
+                            className="btn btn-primary btn-sm flex-1 font-bold rounded-xl uppercase tracking-wider"
                           >
                             {msg.approvalLoading ? <span className="loading loading-spinner loading-xs"></span> : `Generate Selected (${(msg.selectedReportIds || []).length})`}
                           </button>
@@ -644,7 +661,7 @@ const AIChatbotPage = () => {
                     ) : (
                       <div className={`chat-bubble whitespace-pre-wrap text-sm font-medium leading-relaxed max-w-[90%] md:max-w-2xl ${
                         msg.role === 'user' 
-                          ? 'bg-primary text-white rounded-2xl shadow-lg shadow-primary/10' 
+                        ? 'bg-primary text-white rounded-2xl' 
                           : msg.error 
                             ? 'bg-red-500/10 text-red-400 border border-red-500/20'
                             : 'bg-base-200 text-gray-300 border border-white/5 rounded-2xl'
@@ -658,12 +675,13 @@ const AIChatbotPage = () => {
                     )}
                 </div>
               ))}
+              {isSending && messages[messages.length - 1]?.role === 'user' && <TypingIndicator />}
               <div ref={messagesEndRef} />
             </div>
           )}
         </div>
 
-        <footer className="p-4 bg-base-300/50 border-t border-white/5 backdrop-blur-md">
+        <footer className="p-4 bg-base-300/50 border-t border-white/5">
           <div className="max-w-4xl mx-auto mb-3">
               <p className="text-[10px] text-gray-500 uppercase tracking-widest font-black mb-2">Suggested questions:</p>
               <div className="flex flex-wrap gap-2">
@@ -692,11 +710,11 @@ const AIChatbotPage = () => {
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               placeholder="Describe your health concern..."
-              className="input input-bordered flex-grow bg-base-100 border-white/10 focus:border-primary transition-all rounded-xl h-14 text-lg"
+              className="input input-bordered flex-grow bg-base-100 border-white/10 focus:border-primary transition-all rounded-full px-6 h-14 text-lg"
             />
             <button 
-              disabled={!inputText.trim()}
-              className="btn btn-primary h-14 px-8 rounded-xl font-bold uppercase tracking-widest shadow-lg shadow-primary/20"
+              disabled={!inputText.trim() || isSending}
+              className="btn btn-primary h-14 px-8 rounded-xl font-bold uppercase tracking-widest"
             >
               <span>Analyze</span>
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" className="w-5 h-5 ml-2">

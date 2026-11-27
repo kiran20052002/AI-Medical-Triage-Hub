@@ -35,25 +35,22 @@ const LoginPage = () => {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-base-200 relative overflow-hidden">
-      {/* Background Decorative Element */}
-      <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-indigo-500/10 rounded-full blur-[120px] -z-0"></div>
-      <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-violet-500/10 rounded-full blur-[120px] -z-0"></div>
+    <div className="min-h-[calc(100vh-5rem)] flex items-center justify-center relative overflow-hidden px-4 py-12">
 
-      <div className="card w-full max-w-sm glass-card z-10 transition-all duration-300 hover:shadow-indigo-900/20">
+      <div className="card w-full max-w-md glass-card z-10 transition-all duration-300">
         <form onSubmit={handleSubmit} className="card-body">
           <div className="flex flex-col items-center mb-6">
-            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#6366f1] to-[#818cf8] flex items-center justify-center mb-4 shadow-lg shadow-indigo-500/30 transform -rotate-3 hover:rotate-0 transition-transform">
+            <div className="w-16 h-16 rounded-full border-2 border-white/80 bg-black flex items-center justify-center mb-4">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth="1.5" stroke="white" className="w-8 h-8">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
               </svg>
             </div>
-            <h2 className="text-3xl font-bold tracking-wide text-white">Patient Portal</h2>
+            <h2 className="text-4xl text-white">Patient Portal</h2>
             <p className="text-indigo-200/60 text-sm mt-1">Access Your Health Dashboard</p>
           </div>
 
           {error && (
-            <div className="alert alert-error shadow-lg mb-4 bg-red-500/20 border-red-500/20 text-red-200 py-3 rounded-xl border">
+            <div className="alert alert-error mb-4 bg-red-500/20 border-red-500/20 text-red-200 py-3 rounded-xl border">
               <svg xmlns="http://www.w3.org/2000/svg" className="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
@@ -66,13 +63,13 @@ const LoginPage = () => {
               <label className="label pt-0 pl-0">
                 <span className="label-text text-indigo-300/80 text-xs uppercase tracking-wider font-semibold">Email</span>
               </label>
-              <div className="relative transition-all duration-300 group-focus-within:scale-[1.01]">
+              <div className="relative transition-all duration-300">
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="patient@email.com"
-                  className="input input-bordered w-full bg-base-100/10 border-white/10 focus:border-indigo-500 focus:bg-base-100/20 focus:outline-none transition-all pl-10 rounded-xl text-white"
+                  className="input input-bordered w-full bg-base-100/10 border-white/10 focus:border-indigo-500 focus:bg-base-100/20 focus:outline-none transition-all pl-10 rounded-full text-white"
                   required
                 />
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 absolute left-3 top-3.5 text-indigo-400 group-focus-within:text-violet-400 transition-colors">
@@ -86,13 +83,13 @@ const LoginPage = () => {
               <label className="label pt-0 pl-0">
                 <span className="label-text text-indigo-300/80 text-xs uppercase tracking-wider font-semibold">Password</span>
               </label>
-              <div className="relative transition-all duration-300 group-focus-within:scale-[1.01]">
+              <div className="relative transition-all duration-300">
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="input input-bordered w-full bg-base-100/10 border-white/10 focus:border-indigo-500 focus:bg-base-100/20 focus:outline-none transition-all pl-10 rounded-xl text-white"
+                  className="input input-bordered w-full bg-base-100/10 border-white/10 focus:border-indigo-500 focus:bg-base-100/20 focus:outline-none transition-all pl-10 rounded-full text-white"
                   required
                 />
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="w-5 h-5 absolute left-3 top-3.5 text-indigo-400 group-focus-within:text-violet-400 transition-colors">
@@ -106,7 +103,7 @@ const LoginPage = () => {
             <button
               type="submit"
               disabled={isLoading}
-              className="btn btn-primary w-full shadow-lg shadow-indigo-900/40 border-none bg-[#6366f1] hover:bg-[#4f46e5] hover:shadow-indigo-500/30 hover:scale-[1.02] transition-all duration-300 rounded-xl text-white font-bold tracking-wide disabled:bg-indigo-400"
+              className="btn btn-primary w-full border-none bg-indigo-500 hover:bg-indigo-600 transition-all duration-300 rounded-full text-white font-bold tracking-wide disabled:bg-indigo-400"
             >
               {isLoading ? 'Processing...' : 'Login'}
             </button>
@@ -116,7 +113,7 @@ const LoginPage = () => {
 
           <Link
             to="/auth/signup"
-            className="btn btn-outline border-indigo-500/30 text-indigo-300 hover:bg-indigo-600/20 hover:border-indigo-400 w-full rounded-xl group relative overflow-hidden"
+            className="btn btn-outline border-indigo-500/30 text-indigo-300 hover:bg-indigo-600/20 hover:border-indigo-400 w-full rounded-full group relative overflow-hidden"
           >
             <span className="relative z-10">Create Account</span>
           </Link>

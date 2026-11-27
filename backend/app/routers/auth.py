@@ -118,21 +118,15 @@ async def signup(request: Request):
     form = await request.form()
     email = form.get("email")
     password = form.get("password")
-    role = form.get("role", "patient")
-    specialist_str = form.get("specialist", "")
 
+    if not email or not password:
+        return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "Email and password are required"})
 
-    if await Patient.find_one(Patient.email == email):
+    if await Patient.find_one(Patient.email == email) or await Doctor.find_one(Doctor.email == email):
         return JSONResponse(status_code=status.HTTP_400_BAD_REQUEST, content={"error": "Email already registered"})
 
     hashed_password = get_password_hash(password)
-
-    if role == 'doctor':
-        specs = [s.strip() for s in specialist_str.split(",") if s.strip()]
-        user = Doctor(email=email, password=hashed_password, role="doctor", specialist=specs)
-    else:
-        user = Patient(email=email, password=hashed_password, role="patient") 
-
+    user = Patient(email=email, password=hashed_password, role="patient")
     await user.insert()
 
     return {"status": "success", "message": "User created successfully"}

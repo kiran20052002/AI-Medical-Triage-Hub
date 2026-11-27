@@ -7,9 +7,11 @@ from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 router = APIRouter(prefix="/chatbot", tags=["Chatbot"])
+
+TOOL_NODES = {"doctor_tools_node", "other_tools", "rag_tools"}
 
 
 def user_threads_collection(request: Request):
@@ -22,18 +24,24 @@ def user_owns_thread(request: Request, thread_id: str, user_id: str) -> bool:
     )
 
 
-def create_thread(request: Request, user_id: str) -> str:
-    thread_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc)
-    user_threads_collection(request).insert_one(
-        {
-            "thread_id": thread_id,
-            "user_id": user_id,
-            "created_at": now,
-            "last_active_at": now,
-        }
+def is_unclaimed_new_thread(request: Request, thread_id: str) -> bool:
+    """True for an id handed out by POST /threads that hasn't had a message saved yet."""
+    db = request.app.state.sync_client["langgraph_state"]
+    return not db.user_threads.find_one({"thread_id": thread_id}) and not db.checkpoints.find_one(
+        {"thread_id": thread_id}
     )
-    return thread_id
+
+
+def register_thread(request: Request, thread_id: str, user_id: str) -> None:
+    now = datetime.now(timezone.utc)
+    user_threads_collection(request).update_one(
+        {"thread_id": thread_id, "user_id": user_id},
+        {
+            "$setOnInsert": {"thread_id": thread_id, "user_id": user_id, "created_at": now},
+            "$set": {"last_active_at": now},
+        },
+        upsert=True,
+    )
 
 
 def touch_thread(request: Request, thread_id: str, user_id: str) -> None:
@@ -50,16 +58,45 @@ def require_owned_thread(request: Request, thread_id: str, user_id: str) -> None
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat session not found")
 
 
+PENDING_ACTION_ABANDONED = (
+    "Cancelled: the user sent a new message instead of responding to the approval request. "
+    "Nothing was done."
+)
+
+
+async def cancel_pending_approval(agent_executor, config, user_role) -> None:
+    """
+    A new message while an approval card is open abandons that action. Answer the paused tool
+    call with a cancellation so the history stays valid: every tool call must be followed by a
+    tool result, or the next LLM request is rejected.
+    """
+    state = await agent_executor.aget_state(config)
+    if not state or not state.next:
+        return
+    if not any(getattr(t, "interrupts", None) for t in getattr(state, "tasks", [])):
+        return
+
+    messages = state.values.get("messages", [])
+    tool_calls = getattr(messages[-1], "tool_calls", None) if messages else None
+    if not tool_calls:
+        return
+
+    cancelled = [
+        ToolMessage(content=PENDING_ACTION_ABANDONED, tool_call_id=tc["id"], name=tc["name"])
+        for tc in tool_calls
+    ]
+    tools_node = "doctor_tools_node" if user_role == "doctor" else "other_tools"
+    await agent_executor.aupdate_state(config, {"messages": cancelled}, as_node=tools_node)
+
+
 @router.post("/threads")
 async def create_chat_thread(request: Request, user=Depends(require_user)):
-    user_id = str(user.id)
-    thread_id = create_thread(request, user_id)
-    return {"thread_id": thread_id}
+    return {"thread_id": str(uuid.uuid4())}
 
 
 @router.post("/query")
 async def chat_query(request: Request, payload: dict = Body(...), user = Depends(require_user)):
-    query = payload.get("query")
+    query = (payload.get("query") or "").strip()
     thread_id = payload.get("thread_id")
 
     if not query:
@@ -77,8 +114,10 @@ async def chat_query(request: Request, payload: dict = Body(...), user = Depends
     user_role = user.role if user and hasattr(user, "role") else None
     print(f"DEBUG CHATBOT: user={user}, user_role={user_role}")
 
-    require_owned_thread(request, thread_id, user_id)
-    touch_thread(request, thread_id, user_id)
+    is_new_thread = is_unclaimed_new_thread(request, thread_id)
+    if not is_new_thread:
+        require_owned_thread(request, thread_id, user_id)
+        touch_thread(request, thread_id, user_id)
 
     config = {
         "configurable": {
@@ -90,7 +129,14 @@ async def chat_query(request: Request, payload: dict = Body(...), user = Depends
 
     agent_executor = request.app.state.doctor_agent if user_role == "doctor" else request.app.state.agent
 
-    if not await is_in_scope_chat_query(query, user_role):
+    if not is_new_thread:
+        await cancel_pending_approval(agent_executor, config, user_role)
+
+    in_scope = await is_in_scope_chat_query(query, user_role)
+    if is_new_thread:
+        register_thread(request, thread_id, user_id)
+
+    if not in_scope:
         response = "I can only help with medical, healthcare, and medical support-ticket questions. Please ask a health-related question."
         checkpoint_node = "doctor_agent" if user_role == "doctor" else "agent"
         await agent_executor.aupdate_state(
@@ -113,10 +159,12 @@ async def chat_query(request: Request, payload: dict = Body(...), user = Depends
                 kind = event.get("event")
                 
                 if kind == "on_chat_model_stream":
+                    if event.get("metadata", {}).get("langgraph_node") in TOOL_NODES:
+                        continue
                     content = event.get("data", {}).get("chunk", {}).content
                     if content:
                         yield f"data: {json.dumps({'content': content})}\n\n"
-            
+
             # Check if graph has hit an interrupt
             state = await agent_executor.aget_state(config)
             if state.next:
@@ -195,10 +243,12 @@ async def chat_approve(request: Request, payload: dict = Body(...), user = Depen
             async for event in agent_executor.astream_events(command, config, version="v2"):
                 kind = event.get("event")
                 if kind == "on_chat_model_stream":
+                    if event.get("metadata", {}).get("langgraph_node") in TOOL_NODES:
+                        continue
                     content = event.get("data", {}).get("chunk", {}).content
                     if content:
                         yield f"data: {json.dumps({'content': content})}\n\n"
-            
+
             state = await agent_executor.aget_state(config)
             if state.next:
                 tasks = getattr(state, "tasks", [])
@@ -232,9 +282,27 @@ async def list_chat_threads(request: Request, user = Depends(require_user)):
             return {"threads": []}
             
         db = request.app.state.sync_client['langgraph_state']
-        user_threads = db.user_threads.find({"user_id": user_id}).sort("last_active_at", -1)
-        
-        threads = [thread["thread_id"] for thread in user_threads]
+        user_threads = list(db.user_threads.find({"user_id": user_id}).sort("last_active_at", -1))
+
+        thread_ids = [t["thread_id"] for t in user_threads]
+        with_messages = set(db.checkpoints.distinct("thread_id", {"thread_id": {"$in": thread_ids}}))
+        stale_before = datetime.now(timezone.utc) - timedelta(minutes=10)
+
+        threads = []
+        stale_empty = []
+        for t in user_threads:
+            if t["thread_id"] in with_messages:
+                threads.append(t["thread_id"])
+                continue
+            created_at = t.get("created_at")
+            if created_at and created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=timezone.utc)
+            if not created_at or created_at < stale_before:
+                stale_empty.append(t["thread_id"])
+
+        if stale_empty:
+            db.user_threads.delete_many({"user_id": user_id, "thread_id": {"$in": stale_empty}})
+
         return {"threads": threads}
     except Exception as e:
         print(f"Error listing threads: {e}")

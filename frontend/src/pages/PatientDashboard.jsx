@@ -66,15 +66,18 @@ const PatientDashboard = () => {
   };
 
   return (
-    <div className="bg-base-200 min-h-screen">
+    <div className="min-h-screen">
       <div className="max-w-4xl mx-auto pt-8 px-4">
-        <div className="flex justify-between items-center mb-8">
-          <h1 className="text-3xl font-bold text-white tracking-tight">
-            My Tickets
-          </h1>
+        <div className="flex flex-wrap justify-between items-end gap-4 mb-10">
+          <div>
+            <div className="eyebrow mb-6"><span className="eyebrow-tag">Patient</span><span>Your care requests</span></div>
+            <h1 className="page-title">
+              My <span className="accent">Tickets</span>
+            </h1>
+          </div>
           <button
             onClick={() => setIsModalOpen(true)}
-            className="btn btn-primary shadow-lg shadow-indigo-500/20"
+            className="btn-pill-light"
           >
             Create Ticket
           </button>
@@ -102,15 +105,15 @@ const PatientDashboard = () => {
             <span className="loading loading-spinner loading-lg text-primary"></span>
           </div>
         ) : error ? (
-          <div className="alert alert-error shadow-lg">
+          <div className="alert alert-error">
             <span>{error}</span>
           </div>
         ) : (
           <div className="grid gap-6">
             {tickets.filter((ticket) => (activeTab === "closed" ? isClosed(ticket.status) : !isClosed(ticket.status))).map((ticket) => (
               <div
-                key={ticket.id}
-                className="card bg-base-100 shadow-xl border border-white/5 hover:border-white/10 transition-all group"
+                key={ticket._id || ticket.id}
+                className="card bg-base-100 border border-white/5 hover:border-white/10 transition-all group"
               >
                 <div className="card-body">
                   <h2 className="card-title flex justify-between text-white font-bold">
@@ -161,11 +164,11 @@ const PatientDashboard = () => {
       {/* React Integrated Modal */}
       {isModalOpen && (
         <div className="modal modal-open" role="dialog">
-          <div className="modal-box bg-base-100 border border-white/10 shadow-2xl">
+          <div className="modal-box bg-base-100 border border-white/10">
             <h3 className="font-bold text-xl text-white">Create New Ticket</h3>
             
             {valError && (
-              <div className="alert alert-error shadow-lg my-4 bg-red-500/20 border-red-500/20 text-red-100 flex justify-between">
+              <div className="alert alert-error my-4 bg-red-500/20 border-red-500/20 text-red-100 flex justify-between">
                 <span className="text-xs font-medium">{valError}</span>
                 <button type="button" className="btn btn-xs btn-ghost btn-circle" onClick={() => setValError(null)}>✕</button>
               </div>
@@ -220,7 +223,7 @@ const PatientDashboard = () => {
             </form>
           </div>
           <div
-            className="modal-backdrop bg-black/40 backdrop-blur-sm"
+            className="modal-backdrop bg-black/40"
             onClick={() => setIsModalOpen(false)}
           ></div>
         </div>

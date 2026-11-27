@@ -1,8 +1,10 @@
 import operator
 from typing import Annotated, List, TypedDict, Union
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import RemoveMessage
 from langgraph.graph import END, StateGraph
-from langgraph.prebuilt import ToolNode, create_react_agent
+from langgraph.graph.message import REMOVE_ALL_MESSAGES, add_messages
+from langgraph.prebuilt import ToolNode
 from langchain_core.tools import tool
 from app.utils.ai_utils import llm
 from app.utils.tools import tools, create_ticket, list_tickets, emergency, search_medical_knowledge, check_relevance, check_support, check_usefulness, find_nearby_facility
@@ -18,6 +20,8 @@ class AgentState(TypedDict):
     mode: str
     hallucination_score: str 
     answer_score: str
+    rag_messages: Annotated[List[BaseMessage], add_messages]
+    rag_iterations: int
 
 
 
@@ -40,37 +44,90 @@ Example format:
 [Your Answer Here]
 
 Sources:
-- DocumentName.pdf - Part 1
+- DocumentName.pdf
 
 Only once your drafted answer passes all checks ('yes' for relevance, 'yes' for support, and 'yes' for usefulness) should you output the final answer to the user.
 """
 
-rag_agent_app = create_react_agent(
-    llm, 
-    tools=[search_medical_knowledge, check_relevance, check_support, check_usefulness], 
-    prompt=rag_system_prompt
+RAG_FALLBACK_MESSAGE = (
+    "I've searched our medical knowledge base and couldn't find information relevant to your description. "
+    "I recommend creating a support ticket so one of our specialists can review your symptoms in detail."
 )
 
-async def call_rag_agent(state: AgentState, config: RunnableConfig):
-    print("--- CALL RAG SUB-AGENT ---")
-    messages = state["messages"]
-    last_message = messages[-1]
-    
-    # We strip the last message (which contains the un-executed tool call) 
-    # so the RAG agent starts clean from the user's prompt.
-    clean_messages = messages[:-1]
-    
-    response = await rag_agent_app.ainvoke({"messages": clean_messages}, config)
-    rag_final_text = response["messages"][-1].content
-    
-    
-    tool_call_id = last_message.tool_calls[0]["id"]
+
+RAG_MAX_ITERATIONS = 10
+
+rag_tools = [search_medical_knowledge, check_relevance, check_support, check_usefulness]
+
+
+def first_tool_call_only(message: AIMessage) -> AIMessage:
+    """
+    Keep only the first tool call of a model turn. Parallel calls break the graph: two approval
+    interrupts can't be resumed with one Approve click, and a search routed to the RAG loop would
+    leave any sibling call without a result (the next LLM request then fails). The agent loops
+    back after each tool, so it can still make the remaining calls one at a time.
+    """
+    if len(getattr(message, "tool_calls", None) or []) <= 1:
+        return message
+    additional_kwargs = {k: v for k, v in message.additional_kwargs.items() if k != "tool_calls"}
+    return message.model_copy(update={"tool_calls": message.tool_calls[:1], "additional_kwargs": additional_kwargs})
+
+
+def _search_tool_call_id(message: BaseMessage) -> str:
+    """Id of the main agent's pending search_medical_knowledge call, which the RAG loop answers."""
+    for tc in message.tool_calls:
+        if tc["name"] == "search_medical_knowledge":
+            return tc["id"]
+    return message.tool_calls[0]["id"]
+
+
+async def rag_agent_node(state: AgentState, config: RunnableConfig):
+    """
+    Reason step of the RAG ReAct loop. Its working scratchpad lives in `rag_messages`
+    so intermediate searches/drafts never leak into the main conversation history.
+    When the LLM stops calling tools, the final text is returned to the main agent
+    as the ToolMessage answering its search_medical_knowledge call.
+    """
+    print("--- RAG AGENT NODE ---")
+    iterations = state.get("rag_iterations", 0)
+    main_messages = state["messages"]
+    pending_call = main_messages[-1]
+
+    if iterations == 0:
+        rag_messages = main_messages[:-1]
+        seed = rag_messages
+    else:
+        rag_messages = state["rag_messages"]
+        seed = []
+
+    if iterations >= RAG_MAX_ITERATIONS:
+        response = AIMessage(content=RAG_FALLBACK_MESSAGE)
+    else:
+        llm_with_rag_tools = llm.bind_tools(rag_tools)
+        msgs_to_run = [SystemMessage(content=rag_system_prompt)] + rag_messages
+        response = await llm_with_rag_tools.ainvoke(msgs_to_run, config)
+
+    if response.tool_calls:
+        return {"rag_messages": seed + [response], "rag_iterations": iterations + 1}
+
     tool_message = ToolMessage(
-        content=rag_final_text, 
-        tool_call_id=tool_call_id, 
-        name="search_medical_knowledge"
+        content=response.content,
+        tool_call_id=_search_tool_call_id(pending_call),
+        name="search_medical_knowledge",
     )
-    return {"messages": [tool_message]}
+
+    return {
+        "messages": [tool_message, AIMessage(content=response.content)],
+        "rag_messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)],
+        "rag_iterations": 0,
+    }
+
+
+def route_after_rag_agent(state: AgentState):
+    rag_messages = state.get("rag_messages") or []
+    if state.get("rag_iterations", 0) > 0 and rag_messages and getattr(rag_messages[-1], "tool_calls", None):
+        return "rag_tools"
+    return "finish"
 
 
 async def agent_node(state: AgentState, config: RunnableConfig):
@@ -83,10 +140,14 @@ You must NEVER mention that you are an AI developed by OpenAI, ChatGPT, or any o
 You have access to several tools.
 
 CRITICAL: If the user explicitly asks to create a support ticket, you MUST prioritize using the create_ticket tool, even if they also describe symptoms.
+CRITICAL: Only call create_ticket once you know what the ticket is actually about (symptoms, concern, or request), from the current message or earlier in the conversation. If the user just says something like "create a support ticket" with no details, do NOT call the tool and do NOT invent placeholder text such as "Support Ticket" or "User requested to create a support ticket." Instead, ask them to describe their symptoms or issue (what, since when, severity), then create the ticket with a specific title and a description summarizing what they told you.
 CRITICAL: If the user asks ANY medical question or describes ANY symptoms and DOES NOT explicitly ask to create a ticket, you MUST use the search_medical_knowledge tool to search for medical documents.
 SCOPE: Only answer medical, healthcare-navigation, or medical support-ticket questions. You may also respond briefly and warmly to simple greetings or pleasantries (e.g. "hi", "hello", "good morning", "thanks", "bye"), and to questions about your own identity or purpose (e.g. "tell me about yourself", "who are you", "what can you do") by describing yourself as the AI Medical Hub Assistant and briefly summarizing what you help with. Do not answer general knowledge, small talk beyond that, coding, entertainment, finance, politics, schoolwork, or any other unrelated topic. For an out-of-scope request, respond only: "I can only help with medical, healthcare, and medical support-ticket questions. Please ask a health-related question."
 
-IMPORTANT: When you use the find_nearby_facility tool, you MUST explicitly list the names and addresses of the facilities returned by the tool in your final response. Do not just output a generic disclaimer.
+CRITICAL: Only call find_nearby_facility with a location the user actually stated (city, area, or address), in this message or earlier in the conversation. If they ask for a nearby hospital/clinic/pharmacy without saying where they are, ask for their city or area first. Never guess a location or pass placeholders like "near me" or "user location".
+IMPORTANT: When you use the find_nearby_facility tool, you MUST explicitly list the facility names and any addresses or details returned by the tool in your final response. Do not just output a generic disclaimer.
+
+Call at most ONE tool per response. If the user asks for several things, handle them one at a time.
 
 If no tools are needed for an in-scope request (e.g. a medical follow-up clarification), write a direct answer.
 
@@ -96,8 +157,13 @@ CRITICAL: If a tool execution returns a cancellation or rejection response (for 
     has_system = any(isinstance(m, SystemMessage) for m in messages)
     msgs_to_run = messages if has_system else [SystemMessage(content=system)] + messages
     
-    response = await llm_with_tools.ainvoke(msgs_to_run, config)
-    return {"messages": [response]}
+    response = first_tool_call_only(await llm_with_tools.ainvoke(msgs_to_run, config))
+
+    return {
+        "messages": [response],
+        "rag_messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES)],
+        "rag_iterations": 0,
+    }
 
 
 async def direct_answer_node(state: AgentState):
@@ -115,7 +181,7 @@ def route_after_agent(state: AgentState):
     if hasattr(last_message, "tool_calls") and last_message.tool_calls:
         tool_names = [tc["name"] for tc in last_message.tool_calls]
         if "search_medical_knowledge" in tool_names:
-            return "call_rag_agent"
+            return "rag_agent"
         else:
             return "other_tools"
             
@@ -130,7 +196,8 @@ def create_agent_graph(checkpointer=None):
     
     workflow.add_node("agent", agent_node)
     workflow.add_node("other_tools", ToolNode([create_ticket, list_tickets, emergency, find_nearby_facility]))
-    workflow.add_node("call_rag_agent", call_rag_agent)
+    workflow.add_node("rag_agent", rag_agent_node)
+    workflow.add_node("rag_tools", ToolNode(rag_tools, messages_key="rag_messages"))
     workflow.add_node("direct_answer", direct_answer_node)
     
     workflow.set_entry_point("agent")
@@ -139,14 +206,19 @@ def create_agent_graph(checkpointer=None):
         "agent",
         route_after_agent,
         {
-            "call_rag_agent": "call_rag_agent",
+            "rag_agent": "rag_agent",
             "other_tools": "other_tools",
             "direct_answer": "direct_answer"
         }
     )
     
     workflow.add_edge("other_tools", "agent")
-    workflow.add_edge("call_rag_agent", END)
+    workflow.add_conditional_edges(
+        "rag_agent",
+        route_after_rag_agent,
+        {"rag_tools": "rag_tools", "finish": END},
+    )
+    workflow.add_edge("rag_tools", "rag_agent")
     workflow.add_edge("direct_answer", END)
     
     return workflow.compile(checkpointer=checkpointer)

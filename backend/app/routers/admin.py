@@ -1,9 +1,12 @@
 from urllib.parse import unquote
-from fastapi import APIRouter, Depends, Request, Response, UploadFile, File, HTTPException
-from beanie.operators import In
+from fastapi import APIRouter, Depends, Request, Response, UploadFile, File, Form, HTTPException
+from pydantic import EmailStr
+from beanie import PydanticObjectId
+from beanie.operators import In, NotIn
 from app.dependencies import get_current_user
-from app.models import Ticket, Patient, Doctor, Report, MedicalDocumentParent, MedicalDocumentChunk
+from app.models import Ticket, Patient, Doctor, Report, RefreshToken, MedicalDocumentParent, MedicalDocumentChunk
 from app.utils.ai_utils import process_medical_pdf, pinecone_index
+from app.utils.auth_utils import get_password_hash
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -16,7 +19,6 @@ def _require_admin(current_user):
 def _source_filename(parent: MedicalDocumentParent) -> str:
     if parent.source_filename:
         return parent.source_filename
-    # Legacy documents predate the source_filename field; recover it from the title.
     return parent.title.rsplit(" - Part ", 1)[0] if " - Part " in parent.title else parent.title
 
 
@@ -51,6 +53,61 @@ async def admin_dashboard(request: Request, current_user = Depends(get_current_u
         "all_users": all_users,
         "reports": reports
     }
+
+
+@router.post("/doctors")
+async def create_doctor(
+    email: EmailStr = Form(...),
+    password: str = Form(...),
+    specialist: str = Form(...),
+    current_user = Depends(get_current_user)
+):
+    _require_admin(current_user)
+
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+
+    specs = [s.strip() for s in specialist.split(",") if s.strip()]
+    if not specs:
+        raise HTTPException(status_code=400, detail="At least one specialization is required.")
+
+    if await Doctor.find_one(Doctor.email == email) or await Patient.find_one(Patient.email == email):
+        raise HTTPException(status_code=400, detail="Email already registered.")
+
+    doctor = Doctor(email=email, password=get_password_hash(password), role="doctor", specialist=specs)
+    await doctor.insert()
+
+    return {
+        "status": "success",
+        "doctor": {"id": str(doctor.id), "email": doctor.email, "role": doctor.role, "specialist": doctor.specialist}
+    }
+
+
+@router.delete("/doctors/{doctor_id}")
+async def delete_doctor(doctor_id: str, current_user = Depends(get_current_user)):
+    _require_admin(current_user)
+
+    try:
+        doctor = await Doctor.get(PydanticObjectId(doctor_id))
+    except Exception:
+        doctor = None
+    if not doctor:
+        raise HTTPException(status_code=404, detail="Doctor not found")
+
+    # Send the doctor's open tickets back to the queue so patients aren't left with nobody.
+    open_tickets = await Ticket.find(
+        Ticket.assigned_to == doctor.id,
+        NotIn(Ticket.status, ["completed", "Report Sent"])
+    ).to_list()
+    for t in open_tickets:
+        t.assigned_to = None
+        t.status = "TODO"
+        await t.save()
+
+    await RefreshToken.find(RefreshToken.user_id == doctor.id).delete()
+    await doctor.delete()
+
+    return {"status": "success", "unassigned_tickets": len(open_tickets)}
 
 
 @router.post("/upload-medical-pdf")

@@ -72,10 +72,11 @@ const DoctorDashboard = () => {
     .sort((a, b) => priorityRank(a.priority) - priorityRank(b.priority));
 
   return (
-    <div className="bg-base-200 min-h-screen">
+    <div className="min-h-screen">
       <div className="max-w-4xl mx-auto pt-8 px-4">
-        <h1 className="text-3xl font-bold text-white mb-2">Doctor Dashboard</h1>
-        <p className="text-gray-400 mb-8">Welcome back. Here are the cases assigned to you.</p>
+        <div className="eyebrow mb-6"><span className="eyebrow-tag">Doctor</span><span>Clinical workspace</span></div>
+        <h1 className="page-title mb-3">Doctor <span className="accent">Dashboard</span></h1>
+        <p className="text-gray-400 text-lg mb-10">Welcome back. Here are the cases assigned to you.</p>
 
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <div role="tablist" className="tabs tabs-boxed w-fit bg-base-100 border border-white/5">
@@ -117,11 +118,11 @@ const DoctorDashboard = () => {
         ) : (
           <div className="grid gap-4">
             {visibleTickets.map((ticket) => (
-              <div key={ticket.id} className="card bg-base-100 shadow-md border border-white/5">
+              <div key={ticket._id || ticket.id} className="card bg-base-100 border border-white/5">
                 <div className="card-body p-5">
                   <div className="flex justify-between items-start">
                     <h3 className="font-bold text-lg text-white">
-                      <Link to={`/tickets/${ticket.id}`} className="hover:underline hover:text-primary transition-colors uppercase">
+                      <Link to={`/tickets/${ticket._id || ticket.id}`} className="hover:underline hover:text-primary transition-colors uppercase">
                         {ticket.title}
                       </Link>
                     </h3>
@@ -158,7 +159,7 @@ const DoctorDashboard = () => {
                       {(ticket.status === 'completed' || ticket.status === 'resolved') && (
                         <button
                           onClick={() => handleSendReport(ticket._id || ticket.id)}
-                          className="btn btn-sm btn-primary px-4 shadow-lg shadow-primary/20"
+                          className="btn btn-sm btn-primary px-4"
                         >
                           Send Report
                         </button>

@@ -8,6 +8,7 @@ from beanie import PydanticObjectId
 from beanie.operators import NotIn
 from langgraph.types import interrupt
 import asyncio
+import os
 import httpx
 from langchain_core.runnables import RunnableConfig
 
@@ -16,6 +17,8 @@ async def search_medical_knowledge(query: str) -> str:
     """
     Searches the verified medical knowledge base for information to answer the user's query.
     Returns excerpts from medical documents (e.g. guidelines, PDFs) relevant to the query.
+    `query` must describe the user's actual symptoms or medical question in their own terms. If the message
+    is too vague to search (e.g. "I feel bad", "I have a problem"), ask the user what symptoms they have first.
     """
     try:
         embedding = await generate_embedding(query)
@@ -58,11 +61,26 @@ async def search_medical_knowledge(query: str) -> str:
     except Exception as e:
         return f"Error during medical knowledge retrieval: {str(e)}"
 
+def _parse_ticket_id(ticket_id: str):
+    try:
+        return PydanticObjectId(ticket_id.strip())
+    except Exception:
+        return None
+
+
 @tool
 async def create_ticket(title: str, description: str, config: RunnableConfig) -> str:
     """
     Creates a support ticket for the patient. Use this tool if the user explicitly asks to create a support ticket, raise a complaint, or open a case for a specialist.
+    Only call it once the user has described their actual issue. `title` must be a short, specific summary
+    (e.g. "Persistent migraine for 3 days") and `description` must summarize the details the user gave.
+    Never use generic placeholders like "Support Ticket"; if details are missing, ask the user first.
     """
+    user_id = config.get("configurable", {}).get("user_id")
+    if not user_id:
+        return "Error: You must be logged in to create a ticket."
+    if config.get("configurable", {}).get("user_role") != "patient":
+        return "Only patient accounts can create support tickets."
 
     approval = interrupt({
         "action": "approve_ticket",
@@ -73,19 +91,10 @@ async def create_ticket(title: str, description: str, config: RunnableConfig) ->
 
     if not approval or not approval.get("approved", False):
         return "Ticket creation cancelled by user."
-        
 
-    user_id = config.get("configurable", {}).get("user_id")
-    if not user_id:
-        fallback_patient = await Patient.find_one()
-        if fallback_patient:
-            user_id = str(fallback_patient.id)
-        else:
-            return "Error: You must be logged in to create a ticket."
-            
     ticket = Ticket(
-        title=title,
-        description=description,
+        title=title.strip(),
+        description=description.strip(),
         created_by=PydanticObjectId(user_id),
         status="TODO"
     )
@@ -106,13 +115,8 @@ async def list_tickets(config: RunnableConfig) -> str:
         user_role = config.get("configurable", {}).get("user_role")
         
         if not user_id:
-            fallback_patient = await Patient.find_one()
-            if fallback_patient:
-                user_id = str(fallback_patient.id)
-                user_role = "patient"
-            else:
-                return "Error: You must be logged in to list tickets."
-                
+            return "Error: You must be logged in to list tickets."
+
         if user_role == "doctor":
             tickets = await Ticket.find(Ticket.assigned_to == PydanticObjectId(user_id)).sort("-created_at").to_list()
             if not tickets:
@@ -143,6 +147,9 @@ async def list_tickets(config: RunnableConfig) -> str:
 async def emergency(symptom: str) -> str:
     """
     Handles critical, life-threatening medical emergencies (e.g. chest pain, severe bleeding, breathing difficulties). Use this tool ONLY if the symptoms indicate high risk of urgent harm.
+    Only use it for symptoms the user says they (or someone with them) have right now — not for general questions,
+    past events, or hypotheticals (e.g. "what are the signs of a heart attack?"). `symptom` must be the symptom the
+    user described, in their words.
     """
     return (
         f"🚨 EMERGENCY WARNING: The symptom '{symptom}' you described indicates a potential medical emergency.\n\n"
@@ -212,42 +219,104 @@ async def check_usefulness(query: str, generation: str) -> str:
     ])
     return grade.binary_score
 
+async def _search_facilities_tavily(location: str, facility_type: str, api_key: str) -> Optional[str]:
+    """Queries Tavily Search API for nearby medical facilities."""
+    url = "https://api.tavily.com/search"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    payload = {
+        "query": f"nearest {facility_type} in {location} address phone",
+        "search_depth": "basic",
+        "include_answer": True,
+        "max_results": 5,
+    }
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.post(url, json=payload, headers=headers)
+        response.raise_for_status()
+        data = response.json()
+
+    answer = (data.get("answer") or "").strip()
+    results = data.get("results") or []
+    if not answer and not results:
+        return None
+
+    formatted = [
+        "CRITICAL INSTRUCTION: You MUST show the facility names and details below to the user in your response. Do not omit them or replace them with a generic disclaimer.",
+        f"Here are {facility_type}s near {location}:\n",
+    ]
+    if answer:
+        formatted.append(f"Summary:\n{answer}\n")
+
+    for item in results[:5]:
+        title = (item.get("title") or "Unknown Facility").strip()
+        snippet = (item.get("content") or "").strip()
+        entry = f"🏥 {title}"
+        if snippet:
+            entry += f"\nℹ️ {snippet}"
+        formatted.append(entry + "\n")
+
+    return "\n".join(formatted)
+
+
+async def _search_facilities_nominatim(location: str, facility_type: str) -> Optional[str]:
+    """Fallback geocoder search via OpenStreetMap Nominatim."""
+    url = "https://nominatim.openstreetmap.org/search"
+    params = {
+        "q": f"{facility_type} near {location}",
+        "format": "json",
+        "limit": 3,
+    }
+    headers = {"User-Agent": "AI-Medical-Triage-Hub/1.0"}
+
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.get(url, params=params, headers=headers)
+        response.raise_for_status()
+        results = response.json()
+
+    if not results:
+        return None
+
+    formatted = [
+        "CRITICAL INSTRUCTION: You MUST show the following list to the user exactly as provided in your response. Do not summarize it. Preserve all markdown formatting.",
+        f"Here are the nearest {facility_type}s near {location}:\n\n",
+    ]
+    for place in results:
+        name = place.get("name", "Unknown Facility")
+        address = place.get("display_name", "Unknown Address")
+        if address.startswith(name + ", "):
+            address = address[len(name) + 2:]
+        formatted.append(f"🏥 {name}\n📍 {address}\n")
+
+    return "\n".join(formatted)
+
+
 @tool
 async def find_nearby_facility(location: str, facility_type: str = "hospital") -> str:
     """
     Finds the nearest medical facility based on a location string.
+    `location` must be a place the user actually stated (city, area, or address). If the user has not
+    said where they are, do not guess — ask them for their city or area first. Never pass placeholders like
+    "near me", "here", or "user location".
+    `facility_type` is the kind of place the user asked for (e.g. "hospital", "clinic", "pharmacy"); use
+    "hospital" if they did not say.
     """
+    tavily_api_key = (os.getenv("TAVILY_API_KEY") or "").strip()
+    if tavily_api_key:
+        try:
+            tavily_result = await _search_facilities_tavily(location, facility_type, tavily_api_key)
+            if tavily_result:
+                return tavily_result
+        except Exception as e:
+            print(f"Warning: Tavily facility search failed, falling back to Nominatim: {e}")
+
     try:
-        url = "https://nominatim.openstreetmap.org/search"
-        params = {
-            "q": f"{facility_type} near {location}",
-            "format": "json",
-            "limit": 3
-        }
-        headers = {"User-Agent": "AI-Medical-Triage-Hub/1.0"}
-        
-        async with httpx.AsyncClient() as client:
-            response = await client.get(url, params=params, headers=headers)
-            results = response.json()
-            
-        if not results:
-            return f"I couldn't find any {facility_type}s near '{location}'."
-            
-        formatted = [
-            "CRITICAL INSTRUCTION: You MUST show the following list to the user exactly as provided in your response. Do not summarize it. Preserve all markdown formatting.", 
-            f"Here are the nearest {facility_type}s near {location}:\n\n"
-        ]
-        for place in results:
-            name = place.get('name', 'Unknown Facility')
-            address = place.get('display_name', 'Unknown Address')
-            # Removing redundant name from the address if it starts with it
-            if address.startswith(name + ", "):
-                address = address[len(name) + 2:]
-            
-            formatted.append(f"🏥 {name}\n📍 {address}\n")
-            
-        return "\n".join(formatted)
-        
+        nominatim_result = await _search_facilities_nominatim(location, facility_type)
+        if nominatim_result:
+            return nominatim_result
+        return f"I couldn't find any {facility_type}s near '{location}'."
     except Exception as e:
         return f"Error finding nearby facilities: {str(e)}"
 
@@ -465,10 +534,14 @@ async def close_ticket(ticket_id: str, config: RunnableConfig) -> str:
     Closes a specific ticket (by ID, as explicitly requested by the doctor) and adds an AI-generated summary
     to the helpful notes. Use this only for a single ticket the doctor has directly named, not for bulk closure
     (use analyze_closable_tickets for bulk closure, which handles doctor confirmation itself).
+    `ticket_id` must be the exact ticket ID (a Mongo ObjectId) given by the doctor or shown by list_tickets —
+    never a title and never a guessed ID. This acts immediately with no approval step: if the doctor has not
+    said which ticket, or their description matches more than one, call list_tickets and ask which one first.
     """
     try:
         user_id = config.get("configurable", {}).get("user_id")
-        ticket = await Ticket.get(ticket_id)
+        object_id = _parse_ticket_id(ticket_id)
+        ticket = await Ticket.get(object_id) if object_id else None
         if not ticket:
             return f"Ticket {ticket_id} not found. Double check the ticket ID (call list_tickets if you're not sure of it)."
 
@@ -490,10 +563,15 @@ async def generate_report(ticket_id: str, config: RunnableConfig) -> str:
     Generates a SOAP note report for a specific ticket (by ID, as explicitly requested by the doctor) and
     sends it to the admin. Use this only for a single ticket the doctor has directly named, not for bulk
     report generation (use analyze_reportable_tickets for bulk, which handles doctor confirmation itself).
+    `ticket_id` must be the exact ticket ID (a Mongo ObjectId) given by the doctor or shown by list_tickets —
+    never a title and never a guessed ID. This acts immediately with no approval step: if the doctor has not
+    said which ticket, or their description matches more than one, call list_tickets and ask which one first.
+    The ticket must already be closed; if it isn't, tell the doctor rather than closing it yourself.
     """
     try:
         user_id = config.get("configurable", {}).get("user_id")
-        ticket = await Ticket.get(ticket_id)
+        object_id = _parse_ticket_id(ticket_id)
+        ticket = await Ticket.get(object_id) if object_id else None
         if not ticket:
             return f"Ticket {ticket_id} not found. Double check the ticket ID (call list_tickets if you're not sure of it)."
 

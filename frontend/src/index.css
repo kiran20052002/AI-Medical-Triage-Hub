@@ -1,29 +1,84 @@
+@import url("https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Inter:wght@400;500;600;700;800;900&display=swap");
 @import "tailwindcss";
-@plugin "daisyui";
+@plugin "daisyui" {
+  themes: medhub --default;
+}
 @plugin "@tailwindcss/typography";
 
+/* ------------------------------------------------------------------
+   Med Hub theme — black canvas, faint grid, serif display type,
+   bright blue accent, pill-shaped controls.
+   ------------------------------------------------------------------ */
+@plugin "daisyui/theme" {
+  name: "medhub";
+  default: true;
+  prefersdark: true;
+  color-scheme: dark;
+
+  --color-base-100: #0b0b0d;
+  --color-base-200: #111114;
+  --color-base-300: #050506;
+  --color-base-content: #a1a1aa;
+
+  --color-primary: #1a8fe3;
+  --color-primary-content: #ffffff;
+  --color-secondary: #3ba4f0;
+  --color-secondary-content: #ffffff;
+  --color-accent: #1a8fe3;
+  --color-accent-content: #ffffff;
+  --color-neutral: #111114;
+  --color-neutral-content: #f4f4f5;
+
+  --color-info: #38bdf8;
+  --color-info-content: #001018;
+  --color-success: #22c55e;
+  --color-success-content: #02140a;
+  --color-warning: #f59e0b;
+  --color-warning-content: #1a1000;
+  --color-error: #ef4444;
+  --color-error-content: #ffffff;
+
+  --radius-selector: 2rem;
+  --radius-field: 2rem;
+  --radius-box: 1.25rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
 @theme {
-  --color-primary: #6366f1;
-  --color-primary-focus: #4f46e5;
-  --color-secondary: #3b82f6;
-  --color-secondary-focus: #2563eb;
-  --color-neutral: #16171d;
-  --color-neutral-focus: #1f2128;
-  --color-neutral-content: #f3f4f6;
-  --color-base-100: #1a1c23;
-  --color-base-200: #16171d;
-  --color-base-300: #0f1014;
-  --color-base-content: #9ca3af;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-display: "DM Serif Display", Georgia, "Times New Roman", serif;
+
+  /* Remap legacy indigo / violet accents onto the blue brand scale so
+     every page picks up the new accent without per-class edits. */
+  --color-indigo-100: #dbeefc;
+  --color-indigo-200: #b6ddf9;
+  --color-indigo-300: #82c4f4;
+  --color-indigo-400: #4aa9ee;
+  --color-indigo-500: #1a8fe3;
+  --color-indigo-600: #1476c2;
+  --color-indigo-700: #105e9b;
+  --color-indigo-800: #0c4674;
+  --color-indigo-900: #082f4e;
+  --color-violet-300: #82c4f4;
+  --color-violet-400: #4aa9ee;
+  --color-violet-500: #1a8fe3;
+
+  --color-brand: #1a8fe3;
+  --color-brand-light: #4aa9ee;
 }
 
 :root {
-  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-sans);
   line-height: 1.5;
   font-weight: 400;
 
   color-scheme: dark;
-  color: #9ca3af;
-  background-color: #16171d;
+  color: #a1a1aa;
+  background-color: #000;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -34,15 +89,82 @@
 body {
   margin: 0;
   min-height: 100vh;
+  background-color: #000;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 118px 118px;
+  background-attachment: fixed;
 }
 
-/* Glassmorphism Utility */
+/* Serif display type for page headings (not inside chat markdown) */
+:where(h1, h2):not(.prose *):not(.font-sans) {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+::selection {
+  background: rgba(26, 143, 227, 0.35);
+  color: #fff;
+}
+
+/* ---------- Reusable pieces ---------- */
+
+/* Card surface */
 .glass-card {
-  @apply bg-neutral/80 backdrop-blur-xl border border-white/10 shadow-2xl;
+  @apply bg-[#0b0b0d]/85 border border-white/10 rounded-3xl;
 }
 
 .gradient-bg {
   @apply bg-gradient-to-tr from-indigo-500 to-blue-600;
+}
+
+/* "● NEW  Company-wise…" style eyebrow pill */
+.eyebrow {
+  @apply inline-flex items-center gap-3 rounded-full border border-white/10 bg-black/60 p-1.5 pr-5 text-sm text-white;
+}
+.eyebrow-tag {
+  @apply inline-flex items-center gap-2 rounded-full bg-brand px-3.5 py-1 text-xs font-semibold uppercase tracking-wide text-white;
+}
+.eyebrow-tag::before {
+  content: "";
+  @apply h-1.5 w-1.5 rounded-full bg-black/70;
+}
+
+/* Hero-style buttons */
+.btn-pill-light {
+  @apply inline-flex items-center justify-center gap-2 rounded-full bg-white px-8 py-3.5 text-base font-medium text-black transition-colors hover:bg-zinc-200;
+}
+.btn-pill-blue {
+  @apply inline-flex items-center justify-center gap-3 rounded-full bg-brand py-1.5 pl-8 pr-1.5 text-base font-medium text-black transition-colors hover:bg-brand-light;
+}
+.btn-pill-blue .btn-pill-icon {
+  @apply flex h-11 w-11 items-center justify-center rounded-full bg-black text-brand;
+}
+
+/* Section heading used across dashboards */
+.page-title {
+  @apply text-4xl md:text-5xl text-white leading-tight;
+}
+.page-title .accent {
+  @apply text-brand;
+}
+
+/* Pill tab switcher (daisyUI 4 "tabs-boxed" markup) */
+.tabs-boxed {
+  @apply inline-flex gap-1 rounded-full border border-white/10 bg-black/60 p-1.5;
+}
+.tabs-boxed .tab {
+  @apply rounded-full px-5 text-gray-400 transition-colors hover:text-white;
+}
+.tabs-boxed .tab.tab-active {
+  @apply bg-white text-black;
+}
+
+/* Softer, rounder surfaces for dashboard cards */
+.card {
+  @apply rounded-3xl;
 }
 
 /* Override #root for full layout */
@@ -52,4 +174,16 @@ body {
   padding: 0;
   text-align: left;
   border: none;
+}
+
+/* Assistant typing indicator */
+.typing-dot {
+  @apply block w-2 h-2 rounded-full bg-gray-400;
+  animation: typing-bounce 1.2s infinite ease-in-out;
+}
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-4px); opacity: 1; }
 }

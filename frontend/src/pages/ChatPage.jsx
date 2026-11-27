@@ -120,18 +120,18 @@ const ChatPage = () => {
 
   if (isLoading)
     return (
-      <div className="h-screen flex items-center justify-center bg-base-300">
+      <div className="h-screen flex items-center justify-center">
         <span className="loading loading-spinner loading-lg text-primary"></span>
       </div>
     );
 
   return (
-    <div className="h-screen flex bg-base-300 overflow-hidden font-sans text-slate-200">
+    <div className="h-screen flex overflow-hidden font-sans text-slate-200">
       {/* Sidebar: Ticket List */}
-      <div className="w-80 border-r border-white/5 flex flex-col bg-base-300 shadow-2xl relative z-10">
-        <header className="p-6 border-b border-white/5 bg-base-300/50 backdrop-blur-md">
+      <div className="w-80 border-r border-white/5 flex flex-col bg-black/80 relative z-10">
+        <header className="p-6 border-b border-white/5 bg-base-300/50">
           <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-3">
-            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.5)] animate-pulse"></div>
+            <div className="w-2.5 h-2.5 rounded-full bg-emerald-500"></div>
             <span>Consultations</span>
           </h2>
         </header>
@@ -150,7 +150,7 @@ const ChatPage = () => {
                 className={`w-full p-4 rounded-2xl flex flex-col gap-1 transition-all duration-300 text-left group
                   ${
                     activeTicket?._id === ticket._id
-                      ? "bg-primary text-white shadow-lg shadow-primary/20 scale-[0.98]"
+                    ? "bg-primary text-white"
                       : "hover:bg-white/5 text-slate-400"
                   }`}
               >
@@ -162,7 +162,7 @@ const ChatPage = () => {
                   </span>
                   <ChevronRight
                     size={16}
-                    className={`transition-transform duration-300 ${activeTicket?._id === ticket._id ? "translate-x-1" : "opacity-0"}`}
+                    className={` ${activeTicket?._id === ticket._id ? "" : "opacity-0"}`}
                   />
                 </div>
                 <p className="text-xs truncate opacity-60">
@@ -175,13 +175,13 @@ const ChatPage = () => {
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex flex-col bg-base-100/30 relative">
+      <div className="flex-1 flex flex-col bg-black/40 relative">
         {activeTicket ? (
           <>
             {/* Chat Header */}
-            <header className="p-6 border-b border-white/5 bg-base-200/50 backdrop-blur-xl flex items-center justify-between">
+            <header className="p-6 border-b border-white/5 bg-base-200/50 flex items-center justify-between">
               <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center shadow-lg">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center">
                   <User className="text-white" size={24} />
                 </div>
                 <div>
@@ -209,7 +209,7 @@ const ChatPage = () => {
                 return (
                   <div
                     key={idx}
-                    className={`flex ${isMe ? "justify-end" : "justify-start"} animate-in fade-in slide-in-from-bottom-2 duration-300`}
+                    className={`flex ${isMe ? "justify-end" : "justify-start"}`}
                   >
                     <div
                       className={`flex flex-col max-w-[70%] gap-1 ${isMe ? "items-end" : "items-start"}`}
@@ -220,12 +220,12 @@ const ChatPage = () => {
                         </span>
                       )}
                       <div
-                        className={`p-4 rounded-2xl shadow-sm leading-relaxed
-                        ${
+                        className={`p-4 rounded-2xl leading-relaxed
+                  ${
                           isMe
                             ? "bg-primary text-white rounded-tr-none"
                             : "bg-base-300 text-slate-200 rounded-tl-none border border-white/5"
-                        }`}
+                  }`}
                       >
                         {msg.text}
                       </div>
@@ -245,9 +245,9 @@ const ChatPage = () => {
             {/* Message Input */}
             <form
               onSubmit={handleSendMessage}
-              className="p-6 bg-base-200/50 border-t border-white/5 backdrop-blur-md"
+              className="p-6 bg-base-200/50 border-t border-white/5"
             >
-              <div className="flex gap-4 items-center bg-base-300 rounded-2xl p-2 pr-4 border border-white/5 focus-within:border-primary/50 transition-all shadow-inner">
+              <div className="flex gap-4 items-center bg-base-300 rounded-2xl p-2 pr-4 border border-white/5 focus-within:border-primary/50 transition-all">
                 <input
                   type="text"
                   value={newMessage}
@@ -258,7 +258,7 @@ const ChatPage = () => {
                 <button
                   type="submit"
                   disabled={!newMessage.trim()}
-                  className="bg-primary hover:bg-primary-focus disabled:opacity-50 disabled:hover:bg-primary text-white p-3 rounded-xl transition-all duration-300 shadow-lg shadow-primary/20 hover:scale-105 active:scale-95"
+                  className="bg-primary hover:bg-primary-focus disabled:opacity-50 disabled:hover:bg-primary text-white p-3 rounded-xl transition-all duration-300"
                 >
                   <Send size={20} />
                 </button>

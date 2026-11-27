@@ -48,7 +48,7 @@ llm = None
 if groq_api_key:
     llm = ChatGroq(
         temperature=0,
-        model_name="openai/gpt-oss-20b",
+        model_name="openai/gpt-oss-120b",
         groq_api_key=groq_api_key
     )
 elif gemini_api_key:
@@ -132,7 +132,7 @@ async def analyze_ticket_chat_ai(messages: List[Dict]):
 
     try:
         result = await chain.ainvoke({"conversation": conversation})
-        return result
+        return result.model_dump()
     except Exception as e:
         print(f"Chat Analysis Failed: {e}")
         return {
@@ -176,8 +176,6 @@ async def is_in_scope_chat_query(query: str, user_role: Optional[str] = None) ->
     fall through to the general-purpose chat model.
     """
     if not llm:
-        # Failing closed prevents the chatbot becoming a general assistant
-        # when the configured model is unavailable.
         return False
 
     role_context = (
@@ -267,7 +265,7 @@ async def generate_soap_note(title: str, description: str, chat_history: str) ->
     
     try:
         result = await chain.ainvoke({"title": title, "description": description, "chat_history": chat_history})
-        return result
+        return result.model_dump()
     except Exception as e:
         print(f"SOAP Generation Failed: {e}")
         return None

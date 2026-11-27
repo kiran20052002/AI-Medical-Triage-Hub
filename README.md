@@ -2,6 +2,14 @@
 
 An intelligent healthcare support platform that streamlines patient-doctor interactions using AI-powered triage and real-time chat.
 
+## Problem Statement
+
+Many people delay or avoid seeking timely medical consultation due to the inconvenience of travelling to hospitals, long waiting times, consultation costs, and busy schedules.
+
+As a result, health conditions that could have been addressed earlier may worsen, while hospitals and doctors may spend valuable time handling cases that could potentially be resolved through remote consultation.
+
+Therefore, there is a need for an accessible healthcare platform that provides timely medical guidance, helps assess the urgency of a patient's condition, and connects patients with doctors when professional consultation is required.
+
 ## Features
 
 - **AI Analysis**: Automatically analyzes patient tickets to estimate urgency and suggest relevant specialists.
