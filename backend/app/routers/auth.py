@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, status, Request, Response, Form
 import os
 from fastapi.responses import JSONResponse, Response
-from app.utils.auth_utils import verify_password, create_access_token, get_password_hash, create_refresh_token, decode_token, REFRESH_TOKEN_EXPIRE_DAYS
+from app.utils.auth_utils import verify_password, create_access_token, get_password_hash, create_refresh_token, decode_token, REFRESH_TOKEN_EXPIRE_DAYS, get_cookie_settings
 from app.models import Patient, Doctor, RefreshToken
 from beanie import PydanticObjectId
 from datetime import timedelta, datetime
@@ -23,22 +23,17 @@ async def create_tokens_and_set_cookies(response: Response, user_id: str, email:
     )
     await rf_doc.insert()
     
+    cookie_settings = get_cookie_settings()
     response.set_cookie(
         key="access_token", 
         value=access_token, 
-        httponly=True, 
-        path="/",
-        samesite="strict",
-        secure=True
+        **cookie_settings
     )
     response.set_cookie(
         key="refresh_token", 
         value=refresh_token_str, 
-        httponly=True, 
         max_age=REFRESH_TOKEN_EXPIRE_DAYS * 24 * 3600, 
-        path="/",
-        samesite="strict",
-        secure=True
+        **cookie_settings
     )
     return response
 
@@ -138,9 +133,10 @@ async def logout(request: Request, response: Response):
     if refresh_token:
         await RefreshToken.find_one(RefreshToken.token == refresh_token).delete()
     
+    cookie_settings = get_cookie_settings()
     response = Response(status_code=status.HTTP_200_OK)
-    response.delete_cookie("access_token")
-    response.delete_cookie("refresh_token")
+    response.delete_cookie("access_token", **cookie_settings)
+    response.delete_cookie("refresh_token", **cookie_settings)
     return response
 
 @router.post("/refresh")

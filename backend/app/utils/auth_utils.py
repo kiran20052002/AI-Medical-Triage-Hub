@@ -46,3 +46,13 @@ def decode_token(token: str):
 
 def decode_access_token(token: str):
     return decode_token(token)
+
+def get_cookie_settings() -> dict:
+    """Return cookie attributes aligned for both local HTTP and cross-origin HTTPS."""
+    is_https = os.getenv("FRONTEND_URL", "").startswith("https://")
+    return {
+        "httponly": True,
+        "path": "/",
+        "samesite": "none" if is_https else "lax",
+        "secure": is_https,
+    }

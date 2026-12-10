@@ -1,5 +1,5 @@
 from fastapi import Request, HTTPException, status, Depends, Response
-from app.utils.auth_utils import decode_access_token, decode_token, create_access_token
+from app.utils.auth_utils import decode_access_token, decode_token, create_access_token, get_cookie_settings
 from app.models import Patient, Doctor, RefreshToken
 from datetime import datetime
 
@@ -25,10 +25,7 @@ async def get_current_user(request: Request, response: Response):
                     response.set_cookie(
                         key="access_token", 
                         value=new_access_token, 
-                        httponly=True, 
-                        path="/",
-                        samesite="none",
-                        secure=True
+                        **get_cookie_settings()
                     )
             else:
                 if db_token:
